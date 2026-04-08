@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Liquidity Engine V4+ Chart</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<script src="https://unpkg.com/lightweight-charts/dist/lightweight-charts.standalone.production.js"></script>
+<style>
+body {
+  background:#0f0f0f;
+  color:#eee;
+  font-family:Arial, sans-serif;
+  margin:0;
+  padding:12px;
+}
+h2,h3 {
+  margin:10px 0 8px 0;
+}
+.box {
+  margin:6px 0;
+}
+.long { color:#00ff88; }
+.short { color:#ff4444; }
+.neutral { color:#aaa; }
+.section {
+  margin-top:14px;
+  padding-top:10px;
+  border-top:1px solid #222;
+}
+#chart {
+  width:100%;
+  height:380px;
+  margin:10px 0 14px 0;
+  border:1px solid #222;
+  border-radius:8px;
+  overflow:hidden;
+}
+.small {
+  font-size:13px;
+  color:#bbb;
+}
+.code-like {
+  white-space:pre-line;
+  line-height:1.45;
+}
+</style>
+</head>
+
+<body>
+
+<h2>⚡ Liquidity Engine V4+ Chart</h2>
+
+<div id="chart"></div>
+
+<div class="box">Price: <span id="price">-</span></div>
+<div class="box">Score: <span id="score">-</span></div>
+<div class="box">Signal: <span id="signal" class="neutral">NO DATA</span></div>
+<div class="box">Bias: <span id="bias">-</span></div>
+
+<div class="section">
+  <h3>📊 Orderbook</h3>
+  <div id="orderbook">-</div>
+</div>
+
+<div class="section">
+  <h3>🔥 Liquidity</h3>
+  <div id="levels">-</div>
+</div>
+
+<div class="section">
+  <h3>🧠 Heatmap</h3>
+  <div id="heatmap">-</div>
+</div>
+
+<div class="section">
+  <h3>🧭 Multi-TF Zones</h3>
+  <div id="mtfZones">-</div>
+</div>
+
+<div class="section">
+  <h3>📝 Explanation</h3>
+  <div id="explain" class="code-like">Waiting for data...</div>
+</div>
+
+<script>
+let candles = [];
+let candles5m = [];
+let candles15m = [];
+let fundingHistory = [];
+let oiHistory = [];
+
+let chart = null;
+let candleSeries = null;
+let priceLines = [];
+
+function initChart(){
+  const chartContainer = document.getElementById("chart");
+
+  chart = LightweightCharts.createChart(chartContainer, {
+    width: chartContainer.clientWidth,
+    height: 380,
+    layout: {
+      background: { color: '#0f0f0f' },
+      textColor: '#ddd'
+    },
+    grid: {
+      vertLines: { color: '#222' },
+      horzLines: { color: '#222' }
+    },
+    rightPriceScale: {
+      borderColor: '#333'
+    },
+    timeScale: {
+      borderColor: '#333',
+      timeVisible: true,
+      secondsVisible: false
+    },
+    crosshair: {
+      mode: LightweightCharts.CrosshairMode.Normal
+    }
+  });
+
+  candleSeries = chart.addCandlestickSeries({
+    upColor: '#00b16a',
+    downColor: '#ff4d4f',
+    borderUpColor: '#00b16a',
+    borderDownColor: '#ff4d4f',
+    wickUpColor: '#00b16a',
+    wickDownColor: '#ff4d4f'
+  });
+
+  window.addEventListener("resize", () => {
+    if (chart) {
+      chart.applyOptions({ width: chartContainer.clientWidth });
+    }
+  });
+}
+
+function clearPriceLines(){
+  for(const line of priceLines){
+    try { candleSeries.removePriceLine(line); } catch(e){}
+  }
+  priceLines = [];
+}
+
+function addLine(price, color, title){
+  const line = candleSeries.createPriceLine({
+    price,
+    color,
+    lineWidth: 1,
+    lineStyle: LightweightCharts.LineStyle.Dashed,
+    axisLabelVisible: true,
+    title
+  });
+  priceLines.push(line);
+}
+
+async function fetchJson(url){
+  const res = await fetch(url);
+  if(!res.ok){
+    throw new Error(`HTTP ${res.status} for ${url}`);
+  }
+  return res.json();
+}
+
+async function fetchAll(){
+  try{
+    const [candleData, candle5Data, candle15Data, fundingData, oiData, depth] = await Promise.all([
+      fetchJson("https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=1m&limit=120"),
+      fetchJson("https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=5m&limit=120"),
+      fetchJson("https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=15m&limit=120"),
+      fetchJson("https://fapi.binance.com/fapi/v1/premiumIndex?symbol=BTCUSDT"),
+      fetchJson("https://fapi.binance.com/fapi/v1/openInterest?symbol=BTCUSDT"),
+      fetchJson("https://api.binance.com/api/v3/depth?symbol=BTCUSDT&limit=20")
+    ]);
+
+    candles = candleData.map(c => ({
+      time: Math.floor(c[0] / 1000),
+      open: +c[1],
+      high: +c[2],
+      low: +c[3],
+      close: +c[4],
+      volume: +c[5]
+    }));
+
+    candles5m = candle5Data.map(c => ({
+      time: Math.floor(c[0] / 1000),
+      open: +c[1],
+      high: +c[2],
+      low: +c[3],
+      close: +c[4],
+      volume: +c[5]
+    }));
+
+    candles15m = candle15Data.map(c => ({
+      time: Math.floor(c[0] / 1000),
+      open: +c[1],
+      high: +c[2],
+      low: +c[3],
+      close: +c[4],
+      volume: +c[5]
+    }));
+
+    updateFunding(parseFloat(fundingData.lastFundingRate));
+    updateOI(parseFloat(oiData.openInterest));
+
+    renderChart();
+    analyze(depth);
+  }catch(e){
+    console.error(e);
+    document.getElementById("signal").innerText = "ERROR";
+    document.getElementById("signal").className = "short";
+    document.getElementById("explain").innerText = "Fetch/render error: " + e.message;
+  }
+}
+
+function renderChart(){
+  if(!candleSeries || !candles.length) return;
+  candleSeries.setData(candles);
+}
+
+function updateFunding(val){
+  fundingHistory.push(val);
+  if(fundingHistory.length > 12) fundingHistory.shift();
+}
+
+function updateOI(val){
+  oiHistory.push(val);
+  if(oiHistory.length > 12) oiHistory.shift();
+}
+
+function wick(c){
+  let body = Math.abs(c.close - c.open) + 0.0001;
+  return {
+    upper:(c.high - Math.max(c.open,c.close)) / body,
+    lower:(Math.min(c.open,c.close) - c.low) / body
+  };
+}
+
+function liquidityLevelsFrom(tfCandles, label){
+  let levels = [];
+
+  for(let i = 2; i < tfCandles.length - 2; i++){
+    let c = tfCandles[i];
+
+    if(
+      c.high > tfCandles[i-1].high &&
+      c.high > tfCandles[i+1].high &&
+      c.high > tfCandles[i-2].high &&
+      c.high > tfCandles[i+2].high
+    ){
+      levels.push({ type:`${label} HIGH`, side:"HIGH", price:c.high });
+    }
+
+    if(
+      c.low < tfCandles[i-1].low &&
+      c.low < tfCandles[i+1].low &&
+      c.low < tfCandles[i-2].low &&
+      c.low < tfCandles[i+2].low
+    ){
+      levels.push({ type:`${label} LOW`, side:"LOW", price:c.low });
+    }
+  }
+
+  return levels.slice(-8);
+}
+
+function heatmap(tfCandles){
+  let zones = [];
+
+  for(let i = 0; i < tfCandles.length - 5; i++){
+    let slice = tfCandles.slice(i, i + 5);
+    let vol = slice.reduce((a,b)=>a+b.volume,0);
+    let price = slice.reduce((a,b)=>a+b.close,0)/5;
+    zones.push({price, vol});
+  }
+
+  zones.sort((a,b)=>b.vol-a.vol);
+  return zones.slice(0,4);
+}
+
+function orderbookWalls(depth){
+  let bids = depth.bids.map(b=>({price:+b[0], size:+b[1]}));
+  let asks = depth.asks.map(a=>({price:+a[0], size:+a[1]}));
+
+  let bigBid = bids.sort((a,b)=>b.size-a.size)[0];
+  let bigAsk = asks.sort((a,b)=>b.size-a.size)[0];
+
+  return { bigBid, bigAsk };
+}
+
+function nearestZoneDirection(price, zones5, zones15){
+  const allZones = [
+    ...zones5.map(z=>({tf:"5m", ...z})),
+    ...zones15.map(z=>({tf:"15m", ...z}))
+  ];
+
+  if(!allZones.length) return { text:"No HTF zones", dir:"NEUTRAL" };
+
+  let above = allZones.filter(z=>z.price > price).sort((a,b)=>a.price-b.price);
+  let below = allZones.filter(z=>z.price < price).sort((a,b)=>b.price-a.price);
+
+  let nearestAbove = above[0];
+  let nearestBelow = below[0];
+
+  if(nearestAbove && nearestBelow){
+    let distAbove = nearestAbove.price - price;
+    let distBelow = price - nearestBelow.price;
+
+    if(distAbove < distBelow){
+      return { text:`Closer to upper ${nearestAbove.tf} zone @ ${nearestAbove.price.toFixed(2)}`, dir:"UP" };
+    } else {
+      return { text:`Closer to lower ${nearestBelow.tf} zone @ ${nearestBelow.price.toFixed(2)}`, dir:"DOWN" };
+    }
+  }
+
+  if(nearestAbove) return { text:`Only upper zone nearby @ ${nearestAbove.price.toFixed(2)}`, dir:"UP" };
+  if(nearestBelow) return { text:`Only lower zone nearby @ ${nearestBelow.price.toFixed(2)}`, dir:"DOWN" };
+
+  return { text:"No directional zone", dir:"NEUTRAL" };
+}
+
+function analyze(depth){
+  if(!candles.length) return;
+
+  let last = candles[candles.length-1];
+  let prev = candles[candles.length-2];
+
+  document.getElementById("price").innerText = last.close.toFixed(2);
+
+  let ema = candles.map(c=>c.close).slice(-20).reduce((a,b)=>a+b,0) / 20;
+
+  let w = wick(last);
+
+  let fundingTrend = fundingHistory.length > 1
+    ? fundingHistory[fundingHistory.length-1] - fundingHistory[0]
+    : 0;
+
+  let oiDelta = oiHistory.length > 1
+    ? oiHistory[oiHistory.length-1] - oiHistory[0]
+    : 0;
+
+  const levels1m = liquidityLevelsFrom(candles, "1m");
+  const levels5m = liquidityLevelsFrom(candles5m, "5m");
+  const levels15m = liquidityLevelsFrom(candles15m, "15m");
+
+  const zones1m = heatmap(candles);
+  const zones5m = heatmap(candles5m);
+  const zones15m = heatmap(candles15m);
+
+  const walls = orderbookWalls(depth);
+
+  document.getElementById("levels").innerHTML = [
+    ...levels1m.slice(-4),
+    ...levels5m.slice(-3),
+    ...levels15m.slice(-3)
+  ].map(l => `${l.type}: ${l.price.toFixed(2)}`).join("<br>");
+
+  document.getElementById("heatmap").innerHTML = [
+    ...zones1m.slice(0,2).map(z => `1m zone: ${z.price.toFixed(2)} | Vol ${z.vol.toFixed(0)}`),
+    ...zones5m.slice(0,2).map(z => `5m zone: ${z.price.toFixed(2)} | Vol ${z.vol.toFixed(0)}`),
+    ...zones15m.slice(0,2).map(z => `15m zone: ${z.price.toFixed(2)} | Vol ${z.vol.toFixed(0)}`)
+  ].join("<br>");
+
+  document.getElementById("orderbook").innerHTML =
+    `Bid Wall: ${walls.bigBid.price.toFixed(2)} | Ask Wall: ${walls.bigAsk.price.toFixed(2)}`;
+
+  clearPriceLines();
+
+  for(const l of levels1m.slice(-4)){
+    addLine(l.price, l.side === "HIGH" ? "#4477ff" : "#4477ff", l.type);
+  }
+
+  for(const l of levels5m.slice(-3)){
+    addLine(l.price, l.side === "HIGH" ? "#ffaa00" : "#ffaa00", l.type);
+  }
+
+  for(const l of levels15m.slice(-3)){
+    addLine(l.price, l.side === "HIGH" ? "#ff4444" : "#ff4444", l.type);
+  }
+
+  for(const z of zones1m.slice(0,2)){
+    addLine(z.price, "#44ccff", "1m zone");
+  }
+
+  for(const z of zones5m.slice(0,2)){
+    addLine(z.price, "#ffcc33", "5m zone");
+  }
+
+  for(const z of zones15m.slice(0,2)){
+    addLine(z.price, "#ff6666", "15m zone");
+  }
+
+  let scoreLong = 0;
+  let scoreShort = 0;
+
+  if(last.close < ema * 0.99) scoreLong += 20;
+  if(last.close > ema * 1.01) scoreShort += 20;
+
+  if(w.lower > 1.5) scoreLong += 20;
+  if(w.upper > 1.5) scoreShort += 20;
+
+  if(last.close > prev.close) scoreLong += 10;
+  if(last.close < prev.close) scoreShort += 10;
+
+  if(fundingTrend < 0 && oiDelta > 0) scoreLong += 20;
+  if(fundingTrend > 0 && oiDelta > 0) scoreShort += 20;
+
+  if(Math.abs(last.close - walls.bigBid.price) < 5) scoreLong += 15;
+  if(Math.abs(last.close - walls.bigAsk.price) < 5) scoreShort += 15;
+
+  const zoneDir = nearestZoneDirection(last.close, zones5m, zones15m);
+  if(zoneDir.dir === "UP") scoreLong += 10;
+  if(zoneDir.dir === "DOWN") scoreShort += 10;
+
+  let signal = "NO TRADE";
+  let cls = "neutral";
+  let score = Math.max(scoreLong, scoreShort);
+  let bias = "NEUTRAL";
+
+  if(scoreLong > scoreShort && scoreLong >= 60){
+    signal = "🟢 STRONG LONG";
+    cls = "long";
+    bias = "UP";
+  } else if(scoreShort > scoreLong && scoreShort >= 60){
+    signal = "🔴 STRONG SHORT";
+    cls = "short";
+    bias = "DOWN";
+  } else {
+    bias = zoneDir.dir === "NEUTRAL" ? "RANGE" : zoneDir.dir;
+  }
+
+  document.getElementById("signal").innerText = signal;
+  document.getElementById("signal").className = cls;
+  document.getElementById("score").innerText = score;
+  document.getElementById("bias").innerText = bias;
+
+  let explanation = [];
+
+  explanation.push(`Funding trend: ${fundingTrend.toFixed(6)}`);
+  explanation.push(`OI delta: ${oiDelta.toFixed(2)}`);
+  explanation.push(`Upper wick ratio: ${w.upper.toFixed(2)} | Lower wick ratio: ${w.lower.toFixed(2)}`);
+  explanation.push(zoneDir.text);
+
+  if(signal === "NO TRADE"){
+    explanation.push("No strong imbalance yet.");
+    explanation.push("Market likely rotating between liquidity and heatmap zones.");
+  } else if(signal.includes("LONG")){
+    explanation.push("Price behavior favors long reaction.");
+    explanation.push("Negative funding + rising OI can mean shorts building.");
+  } else if(signal.includes("SHORT")){
+    explanation.push("Price behavior favors short reaction.");
+    explanation.push("Positive funding + rising OI can mean longs building.");
+  }
+
+  document.getElementById("explain").innerHTML = explanation.join("<br>");
+}
+
+initChart();
+fetchAll();
+setInterval(fetchAll, 4000);
+</script>
+
+</body>
+</html>
